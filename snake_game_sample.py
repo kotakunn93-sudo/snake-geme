@@ -21,6 +21,37 @@ def rotate_pos(x, y, angle):
 
     # それ以外はそのまま
     return x, y
+
+
+
+def random_pos():
+    return (random.randint(0, 29), random.randint(0, 29))
+def reset_game():
+    global snake, dx, dy, food, poison, walls, reverse_tiles
+    global grow, speed, last_move_time, last_speed_change_time
+    global game_over, reverse_mode, reverse_until, rotation
+
+    # ★ 蛇の初期位置は真ん中に固定
+    snake = [(15, 15)]
+
+    # 向きはランダムのまま
+    dx, dy = random.choice([(1,0), (-1,0), (0,1), (0,-1)])
+
+    # 他のオブジェクトはランダム
+    food = random_pos()
+    poison = random_pos()
+    walls = [random_pos() for _ in range(10)]
+    reverse_tiles = [random_pos() for _ in range(3)]
+
+    grow = 0
+    speed = 0.2
+    last_move_time = time.time()
+    last_speed_change_time = time.time()
+    game_over = False
+    reverse_mode = False
+    reverse_until = 0
+    rotation = 0
+    
 # ====== 基本設定 ======
 CELL = 8
 GRID_W = 20
@@ -31,10 +62,10 @@ dx, dy = 1, 0
 food = (5, 5)
 grow = 0
 
-speed = 0.2
+speed = 0.2  # 通常スピード
 last_move_time = time.time()
 last_speed_change_time = time.time()
-
+reverse_until = 0
 game_over = False
 
 # ====== ギミック全部 ======
@@ -83,28 +114,23 @@ def update():
     global dx, dy, last_move_time, game_over
     global speed, last_speed_change_time
     global grow, rotation, reverse_mode
-    global poison
-
-    if game_over:
-        return
+    global poison, reverse_until
 
     now = time.time()
 
-    # ====== 操作反転ゾーン判定 ======
+    # ====== Rキーでリトライ ======
+    if game_over:
+        if pyxel.btnp(pyxel.KEY_R):
+            reset_game()
+        return   # ← 必ず update() の中に置く！
+
+# ====== 操作反転（5秒持続） ======
+# 反転ゾーンに触れたら 5 秒延長
     if snake[0] in reverse_tiles:
-        reverse_mode = True
-    else:
-        reverse_mode = False
-    def rotate_pos(x, y, angle):
-        if angle == 0:
-            return x, y
-        elif angle == 90:
-            return GRID_H - 1 - y, x
-        elif angle == 180:
-            return GRID_W - 1 - x, GRID_H - 1 - y
-        elif angle == 270:
-            return y, GRID_W - 1 - x
-        return x, y
+        reverse_until = now + 5
+
+    # 現在時刻が reverse_until より前なら反転中
+    reverse_mode = now < reverse_until
 
     # ====== 方向入力（反転対応） ======
     if not reverse_mode:
@@ -117,6 +143,7 @@ def update():
         if pyxel.btnp(pyxel.KEY_DOWN) and dy != -1:
             dx, dy = 0, 1
     else:
+        # 反転操作
         if pyxel.btnp(pyxel.KEY_LEFT) and dx != -1:
             dx, dy = 1, 0
         if pyxel.btnp(pyxel.KEY_RIGHT) and dx != 1:
@@ -178,7 +205,7 @@ def update():
 
     # ====== 氷床（高速化） ======
     if (new_x, new_y) in ice_tiles:
-        speed = 0.05
+        speed = 0.0005
 
     snake.insert(0, (new_x, new_y))
 
@@ -207,24 +234,33 @@ def draw():
     pyxel.cls(0)
 
     # ============================================================
-    # 🍎 食べ物
-    # ============================================================
+    # 🍎 食べ物（点滅＋丸いリンゴ）
     fx, fy = rotate_pos(food[0], food[1], rotation)
-    pyxel.rect(fx * CELL, fy * CELL, CELL, CELL, 10)
+    color = 10 if pyxel.frame_count % 10 < 5 else 7
+    pyxel.circ(fx * CELL + CELL//2, fy * CELL + CELL//2, CELL//2 - 1, color)
+    pyxel.pset(fx * CELL + CELL//2, fy * CELL + 2, 11)  # ヘタ
 
     # ============================================================
-    # ☠️ 毒
-    # ============================================================
+# ☠️ 毒（ドクロ）
     if poison:
         px, py = rotate_pos(poison[0], poison[1], rotation)
-        pyxel.rect(px * CELL, py * CELL, CELL, CELL, 8)
+        pyxel.rect(px*CELL, py*CELL, CELL, CELL, 0)  # 黒枠
+        pyxel.rect(px*CELL+1, py*CELL+1, CELL-2, CELL-2, 8)  # 赤
+        # 目
+        pyxel.pset(px*CELL+2, py*CELL+2, 0)
+        pyxel.pset(px*CELL+5, py*CELL+2, 0)
+        # 口
+        pyxel.pset(px*CELL+3, py*CELL+5, 0)
+        pyxel.pset(px*CELL+4, py*CELL+5, 0)
 
     # ============================================================
-    # 🧱 壁
-    # ============================================================
+# 🧱 壁（石ブロック）
     for wx, wy in walls:
         rx, ry = rotate_pos(wx, wy, rotation)
-        pyxel.rect(rx * CELL, ry * CELL, CELL, CELL, 5)
+        base = 5
+        pyxel.rect(rx*CELL, ry*CELL, CELL, CELL, base)
+        pyxel.pset(rx*CELL+2, ry*CELL+1, base+1)
+        pyxel.pset(rx*CELL+5, ry*CELL+4, base+1)
 
     # ============================================================
 # ❄️ 氷床（グラデーション）
@@ -243,16 +279,19 @@ def draw():
     # ============================================================
     # 🔁 操作反転ゾーン
     # ============================================================
+# 🔁 操作反転ゾーン（矢印アイコン）
     for rx0, ry0 in reverse_tiles:
         rx, ry = rotate_pos(rx0, ry0, rotation)
-        pyxel.rect(rx * CELL, ry * CELL, CELL, CELL, 13)
+        pyxel.rect(rx*CELL, ry*CELL, CELL, CELL, 13)
+        pyxel.text(rx*CELL+2, ry*CELL+2, "<>", 7)
 
     # ============================================================
     # 👻 影スネーク
     # ============================================================
+# 👻 影スネーク（半透明）
     for sx, sy in shadow_snake:
         rx, ry = rotate_pos(sx, sy, rotation)
-        pyxel.rect(rx * CELL, ry * CELL, CELL, CELL, 2)
+        pyxel.rect(rx*CELL+1, ry*CELL+1, CELL-2, CELL-2, 2)
 
     # ============================================================
     # 🐍 スネーク本体
