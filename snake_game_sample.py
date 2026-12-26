@@ -205,7 +205,7 @@ def update():
 
     # ====== 氷床（高速化） ======
     if (new_x, new_y) in ice_tiles:
-        speed = 0.0005
+        speed = 0.005
 
     snake.insert(0, (new_x, new_y))
 
